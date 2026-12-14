@@ -41,7 +41,9 @@ jobs:
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n1)"
           test -n "$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses >/dev/null
-          "$SDKMANAGER" "platforms;android-37" "build-tools;37.0.0" "ndk;27.3.13750724"
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.3.13750724"
+          # API 37 is published as android-37.0; AGP looks for android-37.
+          ln -sfn android-37.0 "$ANDROID_HOME/platforms/android-37"
 
       - name: Install JavaScript dependencies
         run: yarn install --frozen-lockfile --ignore-engines --network-timeout 600000
