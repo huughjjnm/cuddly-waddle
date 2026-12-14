@@ -50,6 +50,8 @@ jobs:
 
       - name: Build production debug APK (ARM64)
         working-directory: android
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleProdDebug \
