@@ -1,0 +1,64 @@
+name: Build PocketPal LiteRT APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'android/**'
+      - 'src/**'
+      - 'package.json'
+      - 'yarn.lock'
+      - '.github/workflows/build-litert-apk.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ARM64 Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.21.0'
+          cache: yarn
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;27.3.13750724"
+
+      - name: Install JavaScript dependencies
+        run: yarn install --frozen-lockfile --ignore-engines --network-timeout 600000
+
+      - name: Build production debug APK (ARM64)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleProdDebug \
+            -PreactNativeArchitectures=arm64-v8a \
+            --no-daemon --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: pocketpal-litert-arm64-debug
+          path: android/app/build/outputs/apk/prod/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
