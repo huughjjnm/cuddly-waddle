@@ -2,11 +2,14 @@ apply plugin: "com.android.application"
 apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "org.jetbrains.kotlin.kapt"
 
-// LiteRT-LM 0.20.x ships Kotlin 2.4 metadata; this project builds with KGP 2.2.
-// Personal builds only — remove once Kotlin is bumped upstream.
+// Run Kotlin/KAPT on JDK 25 because LiteRT-LM 0.20.1 contains Java 25 class files.
+// Keep generated Android bytecode at Java 17 for Android compatibility.
+kotlin {
+    jvmToolchain(25)
+}
 tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
     compilerOptions {
-        freeCompilerArgs.add("-Xskip-metadata-version-check")
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 apply plugin: "com.facebook.react"
