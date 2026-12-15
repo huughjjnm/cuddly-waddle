@@ -146,11 +146,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         try:
             parts=urlparse(self.path).path.strip("/").split("/")
-            if len(parts)!=3 or parts[0]!="files" or parts[1] not in ("input","models","datasets"):
-                return self.send_json(404,{"error":"上传路径无效"})
-            kind,name=parts[1],safe_name(parts[2]); n=int(self.headers.get("Content-Length","0"))
+            if len(parts)==3 and parts[0]=="files" and parts[1] in ("input","models"):
+                kind,name=parts[1],safe_name(parts[2])
+                folder={"input":INPUTS,"models":MODELS}[kind]
+            elif len(parts)==4 and parts[0:2]==["files","datasets"]:
+                kind="datasets"; dataset=safe_name(parts[2]); name=safe_name(parts[3])
+                folder=inside(DATASETS/dataset,DATASETS); folder.mkdir(parents=True,exist_ok=True)
+            else: return self.send_json(404,{"error":"上传路径无效"})
+            n=int(self.headers.get("Content-Length","0"))
             if n<=0 or n>MAX_UPLOAD: return self.send_json(413,{"error":"文件大小超出限制"})
-            folder={"input":INPUTS,"models":MODELS,"datasets":DATASETS}[kind]
             target=inside(folder/name,folder); tmp=target.with_name(target.name+".uploading"); remaining=n
             with open(tmp,"wb") as f:
                 while remaining:
