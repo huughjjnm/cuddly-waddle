@@ -1,13 +1,31 @@
 # Local backend API contract
 
-Bind the local service to 127.0.0.1 only.
+The Termux service binds to 127.0.0.1:7860 by default and stores its files under ~/RVCStudio (configurable with RVC_STUDIO_HOME). Android must upload file bytes; Android app-private absolute paths are not readable by Termux.
 
-- GET /health
-- GET /models
-- POST /convert JSON: {"input":"/path/audio.wav","model":"voice.pth","pitch":0}
-- POST /separate JSON: {"input":"/path/audio.wav"}
-- GET /tasks/{id}
+## Read
+- GET /health — API status and engine capability flags
+- GET /models — .pth models with optional same-stem .index pairing
+- GET /outputs — output file listing
+- GET /tasks and GET /tasks/{id} — task queue/status/result
+- GET /download/{relative-output-path} — download an output
 
-The APK alpha currently calls /health, /convert and /separate. It does not yet include a concrete RVC server or task polling. The backend must validate all paths and model names, provide task IDs and return clear errors.
+## Upload
+- PUT /files/input/{filename} — raw audio bytes
+- PUT /files/models/{filename} — raw .pth or optional .index bytes
+- PUT /files/datasets/{dataset}/{filename} — raw training audio bytes
 
-RVC inference is not a standard Android service. A compatible ARM64 Python/PyTorch runtime, dependencies, codecs and models must be validated on the target tablet before claiming offline conversion works.
+## Tasks
+- POST /convert JSON: {"input":"song.wav","model":"voice","pitch":0}
+- POST /separate JSON: {"input":"song.wav","model":"htdemucs"}
+- POST /train JSON: {"dataset":"voice_dataset","name":"voice","epochs":200}
+- POST /tools JSON: {"input":"song.wav","format":"wav","start":0,"duration":30,"gain":0}
+- POST /batch JSON: {"model":"voice","pitch":0,"items":[{"input":"a.wav"},{"input":"b.wav"}]}
+
+Task endpoints return HTTP 202 and a task ID. Poll GET /tasks/{id}. Completed task results contain output paths. Model deletion uses DELETE /models/{model-stem} and removes both the .pth and same-stem .index.
+
+## Engine integration
+Inference can use the official RVC project's infer/cli.py when RVC_PROJECT_ROOT points to a compatible installation and RVC_PYTHON selects its Python runtime. Otherwise RVC_INFER_COMMAND can point to an adapter accepting --input, --model, --pitch, --output and optional --index.
+
+Separation invokes Demucs through python -m demucs by default. Audio format conversion uses FFmpeg. Training is exposed as a task API but requires a compatible RVC_TRAIN_COMMAND adapter; the current app does not claim that training is operational until this runtime is supplied and validated.
+
+The backend API/task layer is standard-library Python. PyTorch/RVC, Demucs and FFmpeg are external runtimes and must be installed separately. Android's current app stores a private local copy and uploads selected files to Termux when the backend is reachable.
