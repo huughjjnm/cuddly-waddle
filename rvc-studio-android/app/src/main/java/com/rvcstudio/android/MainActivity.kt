@@ -235,13 +235,28 @@ private fun RvcStudioApp(context: Context) {
                             }
                             SectionTitle("音调调整：${pitch.toInt()} 半音")
                             Slider(value = pitch, onValueChange = { pitch = it }, valueRange = -12f..12f)
-                            InfoCard("转换说明", "需要本地 RVC 引擎", "当前 APK 提供界面和文件管理；实际推理需要兼容的 RVC 后台服务。")
+                            SectionTitle("F0 音高提取")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(selected = f0Method == "rmvpe", onClick = { f0Method = "rmvpe" }, label = { Text("RMVPE") })
+                                FilterChip(selected = f0Method == "pm", onClick = { f0Method = "pm" }, label = { Text("PM") })
+                            }
+                            SectionTitle("索引混合")
+                            Slider(value = indexRate, onValueChange = { indexRate = it }, valueRange = 0f..1f)
+                            SectionTitle("音量包络混合")
+                            Slider(value = rmsMix, onValueChange = { rmsMix = it }, valueRange = 0f..1f)
+                            SectionTitle("辅音保护")
+                            Slider(value = protect, onValueChange = { protect = it }, valueRange = 0f..0.5f)
+                            OutlinedTextField(value = resampleRate, onValueChange = { resampleRate = it.filter(Char::isDigit).take(5) }, label = { Text("重采样率 Hz（0 = 模型默认）") }, modifier = Modifier.fillMaxWidth())
+                            InfoCard("转换说明", "RVC 离线推理", "支持音调、F0、索引混合、音量包络、辅音保护和输出采样率。")
                             Button(onClick = {
                                 scope.launch {
                                     if (songPath.isBlank() || selectedModel.isBlank()) { message = "请先选择歌曲和 .pth 模型"; return@launch }
                                     busy = true; message = "正在请求 RVC 后台…"
                                     try {
                                         val body = JSONObject().put("input", songName).put("model", selectedModel).put("pitch", pitch.toInt())
+                                            .put("f0_method", f0Method).put("index_rate", indexRate.toDouble())
+                                            .put("resample_sr", resampleRate.toIntOrNull() ?: 0)
+                                            .put("rms_mix_rate", rmsMix.toDouble()).put("protect", protect.toDouble())
                                         message = submitTask(engineUrl, "/convert", body.toString())
                                     } catch (e: Exception) { message = "转换未启动：${e.message}" }
                                     busy = false
