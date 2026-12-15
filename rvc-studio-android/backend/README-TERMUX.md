@@ -7,6 +7,7 @@ pkg update
 pkg install python ffmpeg -y
 mkdir -p ~/RVCStudio/{models,input,outputs,datasets}
 cp server.py ~/RVCStudio/server.py
+cp rvc_train_adapter.py ~/RVCStudio/rvc_train_adapter.py
 python ~/RVCStudio/server.py
 ~~~
 
