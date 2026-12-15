@@ -108,6 +108,8 @@ private fun RvcStudioApp(context: Context) {
     }
 
     LaunchedEffect(Unit) { refreshFiles(); pingEngine() }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    LaunchedEffect(drawer) { if (drawer) drawerState.open() else drawerState.close() }
 
     MaterialTheme(colorScheme = darkColorScheme(
         primary = androidx.compose.ui.graphics.Color(0xFF9AB7FF),
@@ -116,7 +118,7 @@ private fun RvcStudioApp(context: Context) {
         surface = androidx.compose.ui.graphics.Color(0xFF191F2A)
     )) {
         ModalNavigationDrawer(
-            drawerState = rememberDrawerState(if (drawer) DrawerValue.Open else DrawerValue.Closed),
+            drawerState = drawerState,
             drawerContent = {
                 ModalDrawerSheet {
                     Text("RVC STUDIO", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(20.dp))
