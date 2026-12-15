@@ -135,7 +135,7 @@ def audio_tool(data,tid):
     return {"output":str(out),"filename":out.name,"bytes":out.stat().st_size,"log":log}
 
 class Handler(BaseHTTPRequestHandler):
-    server_version="RVCStudioBackend/0.2"
+    server_version="RVCStudioBackend/0.3"
     def log_message(self,fmt,*args): print("[http]",fmt%args)
     def send_json(self,status,data):
         body=json.dumps(data,ensure_ascii=False).encode()
@@ -160,10 +160,10 @@ class Handler(BaseHTTPRequestHandler):
             training_assets=all((project/x).is_file() for x in ("train/train.py","configs/v1/40k.json",
                 "assets/pretrained/f0G40k.pth","assets/pretrained/f0D40k.pth","assets/hubert_base/config.json"))
             training=bool(os.environ.get("RVC_TRAIN_COMMAND","").strip()) or (training_adapter and training_assets)
-            self.send_json(200,{"ok":True,"service":"RVC Studio","version":"0.2.0","root":str(ROOT),
+            self.send_json(200,{"ok":True,"service":"RVC Studio","version":"0.3.0","root":str(ROOT),
               "capabilities":{"model_management":True,"task_queue":True,"audio_tools":shutil.which("ffmpeg") is not None,
               "separation":shutil.which("demucs") is not None,"conversion_engine_configured":infer,
-              "training_engine_configured":training},
+              "training_engine_configured":training,"model_download":True,"batch_conversion":True,"task_polling":True},
               "engine":"configured" if infer else "not_configured"})
         elif path=="/catalog":
             query=parse_qs(urlparse(self.path).query).get("q",["RVC"])[0].strip()
