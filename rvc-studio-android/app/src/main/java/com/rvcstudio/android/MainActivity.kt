@@ -9,6 +9,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
@@ -67,7 +69,19 @@ private fun RvcStudioApp(context: Context) {
     var trainingFiles by remember { mutableIntStateOf(0) }
     var trainingEpochs by remember { mutableIntStateOf(20) }
     var audioFormat by remember { mutableStateOf("wav") }
-    var remoteOutputs by remember { mutableStateOf(listOf<Pair<String, String>>()) } }
+    var remoteOutputs by remember { mutableStateOf(listOf<Pair<String, String>>()) }
+    var f0Method by remember { mutableStateOf("rmvpe") }
+    var indexRate by remember { mutableFloatStateOf(0.75f) }
+    var resampleRate by remember { mutableStateOf("0") }
+    var rmsMix by remember { mutableFloatStateOf(1f) }
+    var protect by remember { mutableFloatStateOf(0.33f) }
+    var separateModel by remember { mutableStateOf("htdemucs") }
+    var audioStart by remember { mutableStateOf("0") }
+    var audioDuration by remember { mutableStateOf("") }
+    var audioGain by remember { mutableStateOf("0") }
+    var modelRepo by remember { mutableStateOf("") }
+    var modelWeightFilename by remember { mutableStateOf("model.pth") }
+    var modelIndexFilename by remember { mutableStateOf("") } }
 
     fun refreshFiles() {
         modelFiles = File(context.filesDir, "models").apply { mkdirs() }
@@ -189,7 +203,7 @@ private fun RvcStudioApp(context: Context) {
                     actions = { IconButton(onClick = { scope.launch { pingEngine() } }) { Icon(Icons.Default.Refresh, "检测引擎") } }
                 )
             }) { padding ->
-                Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
+                Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
                     when (page) {
                         Page.HOME -> {
                             Text("本地 AI 歌声转换工作台", style = MaterialTheme.typography.titleLarge)
