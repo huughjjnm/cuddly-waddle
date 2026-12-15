@@ -17,7 +17,7 @@ pool = ThreadPoolExecutor(max_workers=max(1,int(os.environ.get("RVC_WORKERS","1"
 
 def safe_name(value):
     name=Path(unquote(str(value))).name
-    if not name or name in (".","..") or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._ ()-]{0,180}",name):
+    if not name or name in (".","..") or not re.fullmatch(r"[\w][\w. ()-]{0,180}",name):
         raise ValueError("文件名包含不支持的字符")
     return name
 
