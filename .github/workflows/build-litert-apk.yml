@@ -36,6 +36,16 @@ jobs:
           distribution: temurin
           java-version: '25'
 
+      - name: Free runner disk space
+        run: |
+          echo "Disk space before cleanup:"
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/lib/android/sdk/system-images /usr/local/lib/android/sdk/emulator
+          find "$ANDROID_HOME/platforms" -mindepth 1 -maxdepth 1 -type d ! -name 'android-37.0' -exec rm -rf {} +
+          find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d ! -name '37.0.0' -exec rm -rf {} +
+          echo "Disk space after cleanup:"
+          df -h /
+
       - name: Install Android SDK components
         run: |
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n1)"
@@ -79,7 +89,7 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:assembleProdDebug \
             -PreactNativeArchitectures=arm64-v8a \
-            --no-daemon --stacktrace
+            --no-daemon --max-workers=2 --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
