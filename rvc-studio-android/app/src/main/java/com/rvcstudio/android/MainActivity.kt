@@ -81,6 +81,8 @@ private fun RvcStudioApp(context: Context) {
     var audioGain by remember { mutableStateOf("0") }
     var catalogQuery by remember { mutableStateOf("RVC") }
     var catalogResults by remember { mutableStateOf(listOf<Triple<String, Long, Long>>()) }
+    var catalogQuery by remember { mutableStateOf("RVC") }
+    var catalogResults by remember { mutableStateOf(listOf<Triple<String, Long, Long>>()) }
     var modelRepo by remember { mutableStateOf("") }
     var modelWeightFilename by remember { mutableStateOf("model.pth") }
     var modelIndexFilename by remember { mutableStateOf("") } }
@@ -440,12 +442,12 @@ private fun RvcStudioApp(context: Context) {
                                             val item = array.getJSONObject(i)
                                             Triple(item.optString("id"), item.optLong("downloads"), item.optLong("likes"))
                                         }
-                                        message = "找到 ${catalogResults.size} 个模型仓库"
-                                    } catch (e: Exception) { message = "模型搜索失败：${e.message}" }
+                                        message = "找到 " + catalogResults.size + " 个模型仓库"
+                                    } catch (e: Exception) { message = "模型搜索失败：" + e.message }
                                 }
                             }, modifier = Modifier.fillMaxWidth()) { Text("搜索模型仓库") }
                             catalogResults.forEach { (id, downloads, likes) ->
-                                ListRow(id, "下载 ${downloads} · 喜欢 ${likes}") { modelRepo = id }
+                                ListRow(id, "下载 " + downloads + " · 喜欢 " + likes) { modelRepo = id }
                             }
                             OutlinedTextField(value = modelRepo, onValueChange = { modelRepo = it }, label = { Text("仓库 ID（作者/仓库）") }, modifier = Modifier.fillMaxWidth())
                             OutlinedTextField(value = modelWeightFilename, onValueChange = { modelWeightFilename = it }, label = { Text(".pth 文件名") }, modifier = Modifier.fillMaxWidth())
@@ -462,10 +464,10 @@ private fun RvcStudioApp(context: Context) {
                                         refreshFiles()
                                         selectedModel = modelWeightFilename.trim()
                                         message = "模型下载并导入完成"
-                                    } catch (e: Exception) { message = "模型下载失败：${e.message}" }
+                                    } catch (e: Exception) { message = "模型下载失败：" + e.message }
                                 }
                             }, modifier = Modifier.fillMaxWidth()) { Text("下载并导入模型") }
-                            Text("请使用允许下载及使用的模型，并确认音色授权。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("请确认模型许可及音色本人授权。", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(message, color = MaterialTheme.colorScheme.secondary)
                         }
                         Page.ENGINE -> {
