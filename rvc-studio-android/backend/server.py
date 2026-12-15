@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """RVC Studio local backend. Standard-library HTTP/task layer for Termux."""
 from __future__ import annotations
-import json, os, re, shlex, shutil, subprocess, threading, time, uuid
+import json, os, re, shlex, shutil, subprocess, threading, time, uuid, urllib.request, urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, unquote
+from urllib.parse import urlparse, unquote, parse_qs, quote
 
 ROOT = Path(os.environ.get("RVC_STUDIO_HOME", str(Path.home() / "RVCStudio"))).expanduser().resolve()
 MODELS, INPUTS, OUTPUTS, DATASETS = (ROOT/"models", ROOT/"input", ROOT/"outputs", ROOT/"datasets")
@@ -79,7 +79,7 @@ def convert(data,tid):
             raise RuntimeError("没有找到官方 RVC CLI。请设置 RVC_PROJECT_ROOT 指向 RVC-Project/Retrieval-based-Voice-Conversion-WebUI，并配置兼容的 Python 环境。")
         argv=shlex.split(os.environ.get("RVC_PYTHON","python"))+[str(cli),"--model",str(weight),
              "--input",str(inp),"--output",str(out),"--pitch",str(int(data.get("pitch",0))),
-             "--f0-method",str(data.get("f0_method","rmvpe")),"--index-rate",("0.75" if idx.is_file() else "0")]
+             "--f0-method",str(data.get("f0_method","rmvpe")),"--index-rate",str(max(0.0,min(1.0,float(data.get("index_rate",0.75 if idx.is_file() else 0))))), "--resample-sr",str(max(0,int(data.get("resample_sr",0)))), "--rms-mix-rate",str(max(0.0,min(1.0,float(data.get("rms_mix_rate",1.0))))), "--protect",str(max(0.0,min(0.5,float(data.get("protect",0.33)))))]
         if idx.is_file(): argv += ["--index",str(idx)]
         proc=subprocess.run(argv,cwd=str(project),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                             text=True,errors="replace")
@@ -165,6 +165,14 @@ class Handler(BaseHTTPRequestHandler):
               "separation":shutil.which("demucs") is not None,"conversion_engine_configured":infer,
               "training_engine_configured":training},
               "engine":"configured" if infer else "not_configured"})
+        elif path=="/catalog":
+            query=parse_qs(urlparse(self.path).query).get("q",["RVC"])[0].strip()
+            if not query: return self.send_json(200,{"models":[]})
+            request=urllib.request.Request("https://huggingface.co/api/models?search="+quote(query)+"&limit=20&sort=downloads&direction=-1",
+                headers={"User-Agent":"RVC-Studio-Android/1.0"})
+            with urllib.request.urlopen(request,timeout=25) as response: rows=json.loads(response.read().decode("utf-8"))
+            self.send_json(200,{"models":[{"id":x.get("id",""),"downloads":x.get("downloads",0),"likes":x.get("likes",0),
+                "pipeline_tag":x.get("pipeline_tag","")} for x in rows if x.get("id")]})
         elif path=="/models": self.send_json(200,{"models":models_list()})
         elif path=="/outputs":
             self.send_json(200,{"outputs":[{"name":p.name,"path":p.relative_to(OUTPUTS).as_posix(),"bytes":p.stat().st_size}
@@ -219,6 +227,29 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             path=urlparse(self.path).path.rstrip("/"); data=self.read_json()
+            if path=="/download-model":
+                repo=str(data.get("repo_id","")).strip()
+                if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+",repo): raise ValueError("模型仓库 ID 格式无效")
+                files=data.get("files",[])
+                if not isinstance(files,list) or not files or len(files)>2: raise ValueError("请选择 .pth 和可选 .index 文件")
+                downloaded=[]
+                for filename in files:
+                    filename=safe_name(filename)
+                    if Path(filename).suffix.lower() not in (".pth",".index"): raise ValueError("仅允许下载 .pth / .index 模型文件")
+                    target=inside(MODELS/filename,MODELS); tmp=target.with_name(target.name+".downloading")
+                    url="https://huggingface.co/"+repo+"/resolve/main/"+quote(filename)
+                    request=urllib.request.Request(url,headers={"User-Agent":"RVC-Studio-Android/1.0"})
+                    total=0
+                    with urllib.request.urlopen(request,timeout=45) as response, open(tmp,"wb") as output:
+                        while True:
+                            chunk=response.read(1024*1024)
+                            if not chunk: break
+                            total+=len(chunk)
+                            if total>MAX_UPLOAD: raise ValueError("模型文件超过大小限制")
+                            output.write(chunk)
+                    if total==0: raise ValueError("下载到空模型文件")
+                    os.replace(tmp,target); downloaded.append({"name":filename,"bytes":total})
+                return self.send_json(200,{"downloaded":downloaded})
             routes={"/convert":("convert",convert),"/separate":("separate",separate),
                     "/train":("train",train),"/tools":("audio_tool",audio_tool)}
             if path=="/batch":
