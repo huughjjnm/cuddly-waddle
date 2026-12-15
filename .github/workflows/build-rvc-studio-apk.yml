@@ -1,0 +1,51 @@
+name: Build RVC Studio Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'rvc-studio-android/**'
+      - '.github/workflows/build-rvc-studio-apk.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build RVC Studio APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        name: Checkout
+      - uses: actions/setup-java@v4
+        name: Set up JDK 17
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        name: Set up Android SDK
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        name: Set up Gradle
+        with:
+          gradle-version: '8.9'
+      - name: Build debug APK
+        working-directory: rvc-studio-android
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
+      - name: Verify APK
+        run: |
+          APK="rvc-studio-android/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          ls -lh "$APK"
+      - uses: actions/upload-artifact@v4
+        name: Upload APK
+        with:
+          name: rvc-studio-debug-apk
+          path: rvc-studio-android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14

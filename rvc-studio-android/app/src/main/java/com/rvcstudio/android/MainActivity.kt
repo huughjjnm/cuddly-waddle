@@ -1,0 +1,300 @@
+package com.rvcstudio.android
+
+import android.content.Context
+import android.net.Uri
+import android.os.Bundle
+import android.provider.OpenableColumns
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+private enum class Page(val label: String, val icon: ImageVector) {
+    HOME("首页", Icons.Default.Home), COVER("AI 翻唱", Icons.Default.Mic),
+    MODELS("声音模型库", Icons.Default.Folder), SEPARATE("音频分离", Icons.Default.GraphicEq),
+    TRAIN("模型训练", Icons.Default.Memory), BATCH("批量转换", Icons.Default.QueueMusic),
+    TOOLS("音频工具", Icons.Default.Tune), LIBRARY("作品库", Icons.Default.LibraryMusic),
+    DOWNLOADS("下载中心", Icons.Default.CloudDownload), ENGINE("后台引擎", Icons.Default.SettingsInputComponent),
+    DIAGNOSTICS("日志与诊断", Icons.Default.MonitorHeart), SETTINGS("设置", Icons.Default.Settings)
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { RvcStudioApp(this) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RvcStudioApp(context: Context) {
+    val scope = rememberCoroutineScope()
+    var page by remember { mutableStateOf(Page.HOME) }
+    var drawer by remember { mutableStateOf(false) }
+    var engineUrl by remember { mutableStateOf("http://127.0.0.1:7860") }
+    var engineStatus by remember { mutableStateOf("尚未连接") }
+    var engineDetails by remember { mutableStateOf("请先启动本地 RVC 服务") }
+    var songName by remember { mutableStateOf("尚未选择歌曲") }
+    var songPath by remember { mutableStateOf("") }
+    var modelFiles by remember { mutableStateOf(listOf<File>()) }
+    var outputFiles by remember { mutableStateOf(listOf<File>()) }
+    var selectedModel by remember { mutableStateOf("") }
+    var pitch by remember { mutableFloatStateOf(0f) }
+    var message by remember { mutableStateOf("就绪") }
+    var busy by remember { mutableStateOf(false) }
+    var queue by remember { mutableStateOf(listOf<String>()) }
+
+    fun refreshFiles() {
+        modelFiles = File(context.filesDir, "models").apply { mkdirs() }
+            .walkTopDown().filter { it.isFile && (it.extension == "pth" || it.extension == "index") }.toList()
+        outputFiles = File(context.filesDir, "outputs").apply { mkdirs() }
+            .listFiles()?.filter { it.isFile }?.toList() ?: emptyList()
+        if (selectedModel.isBlank()) selectedModel = modelFiles.firstOrNull { it.extension == "pth" }?.name ?: ""
+    }
+    suspend fun pingEngine() {
+        engineStatus = "正在检测…"
+        try {
+            val result = withContext(Dispatchers.IO) {
+                val conn = URL(engineUrl.trimEnd('/') + "/health").openConnection() as HttpURLConnection
+                conn.connectTimeout = 2500; conn.readTimeout = 2500
+                try { conn.inputStream.bufferedReader().use { it.readText() } } finally { conn.disconnect() }
+            }
+            engineStatus = "已连接"; engineDetails = result.take(300)
+        } catch (e: Exception) { engineStatus = "未连接"; engineDetails = e.message ?: "无法连接到本地服务" }
+    }
+    fun copyPicked(uri: Uri, folder: String): File? = try {
+        val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "audio_§{System.currentTimeMillis()}"
+        val dir = File(context.filesDir, folder).apply { mkdirs() }
+        val safe = name.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val out = File(dir, safe)
+        context.contentResolver.openInputStream(uri)?.use { input -> out.outputStream().use { input.copyTo(it) } }
+        out
+    } catch (_: Exception) { null }
+
+    val songPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val f = copyPicked(uri, "input")
+            if (f != null) { songName = f.name; songPath = f.absolutePath; message = "已导入 §{f.name}" }
+            else message = "导入失败"
+        }
+    }
+    val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        var count = 0
+        uris.forEach { if (copyPicked(it, "models") != null) count++ }
+        refreshFiles(); message = "已导入 §{count} 个模型文件"
+    }
+    val audioMultiPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        uris.forEach { uri -> copyPicked(uri, "input")?.let { queue = queue + it.absolutePath } }
+        message = "已加入 §{uris.size} 个文件"
+    }
+
+    LaunchedEffect(Unit) { refreshFiles(); pingEngine() }
+
+    MaterialTheme(colorScheme = darkColorScheme(
+        primary = androidx.compose.ui.graphics.Color(0xFF9AB7FF),
+        secondary = androidx.compose.ui.graphics.Color(0xFF80CBC4),
+        background = androidx.compose.ui.graphics.Color(0xFF10131A),
+        surface = androidx.compose.ui.graphics.Color(0xFF191F2A)
+    )) {
+        ModalNavigationDrawer(
+            drawerState = rememberDrawerState(if (drawer) DrawerValue.Open else DrawerValue.Closed),
+            drawerContent = {
+                ModalDrawerSheet {
+                    Text("RVC STUDIO", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(20.dp))
+                    Page.entries.forEach { p ->
+                        NavigationDrawerItem(
+                            label = { Text(p.label) }, selected = page == p,
+                            icon = { Icon(p.icon, null) },
+                            onClick = { page = p; drawer = false },
+                            modifier = Modifier.padding(horizontal = 10.dp)
+                        )
+                    }
+                }
+            }
+        ) {
+            Scaffold(topBar = {
+                CenterAlignedTopAppBar(
+                    title = { Text(page.label) },
+                    navigationIcon = { IconButton(onClick = { drawer = true }) { Icon(Icons.Default.Menu, "菜单") } },
+                    actions = { IconButton(onClick = { scope.launch { pingEngine() } }) { Icon(Icons.Default.Refresh, "检测引擎") } }
+                )
+            }) { padding ->
+                Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
+                    when (page) {
+                        Page.HOME -> {
+                            Text("本地 AI 歌声转换工作台", style = MaterialTheme.typography.titleLarge)
+                            Spacer(Modifier.height(12.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                StatCard("模型文件", modelFiles.size.toString(), Modifier.weight(1f))
+                                StatCard("作品", outputFiles.size.toString(), Modifier.weight(1f))
+                                StatCard("引擎", engineStatus, Modifier.weight(1f))
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            InfoCard("后台引擎", engineStatus, engineDetails)
+                            InfoCard("最近状态", message, "通过左上角菜单进入全部功能页面。")
+                            Button(onClick = { page = Page.COVER }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Mic, null); Text(" 开始 AI 翻唱") }
+                            Button(onClick = { page = Page.MODELS }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Folder, null); Text(" 管理声音模型") }
+                        }
+                        Page.COVER -> {
+                            SectionTitle("歌曲输入")
+                            InfoCard("当前歌曲", songName, if (songPath.isBlank()) "支持 MP3、WAV 等音频文件" else songPath)
+                            Button(onClick = { songPicker.launch(arrayOf("audio/*")) }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.AudioFile, null); Text(" 选择歌曲文件") }
+                            SectionTitle("声音模型")
+                            var expanded by remember { mutableStateOf(false) }
+                            OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
+                                Text(if (selectedModel.isBlank()) "选择 .pth 模型" else selectedModel)
+                                DropdownMenu(expanded, { expanded = false }) {
+                                    modelFiles.filter { it.extension == "pth" }.forEach { f ->
+                                        DropdownMenuItem(text = { Text(f.name) }, onClick = { selectedModel = f.name; expanded = false })
+                                    }
+                                }
+                            }
+                            SectionTitle("音调调整：§{pitch.toInt()} 半音")
+                            Slider(value = pitch, onValueChange = { pitch = it }, valueRange = -12f..12f)
+                            InfoCard("转换说明", "需要本地 RVC 引擎", "当前 APK 提供界面和文件管理；实际推理需要兼容的 RVC 后台服务。")
+                            Button(onClick = {
+                                scope.launch {
+                                    if (songPath.isBlank() || selectedModel.isBlank()) { message = "请先选择歌曲和 .pth 模型"; return@launch }
+                                    busy = true; message = "正在请求 RVC 后台…"
+                                    try {
+                                        val body = JSONObject().put("input", songPath).put("model", selectedModel).put("pitch", pitch.toInt())
+                                        message = "后台响应：" + postJson(engineUrl.trimEnd('/') + "/convert", body.toString())
+                                    } catch (e: Exception) { message = "转换未启动：§{e.message}" }
+                                    busy = false
+                                }
+                            }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                                if (busy) CircularProgressIndicator(Modifier.size(18.dp)) else Icon(Icons.Default.PlayArrow, null)
+                                Text(" 开始转换")
+                            }
+                            Text(message, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(8.dp))
+                        }
+                        Page.MODELS -> {
+                            SectionTitle("本地模型库")
+                            Text("支持导入 RVC .pth 模型及可选 .index 索引文件。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Button(onClick = { modelPicker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Add, null); Text(" 导入模型文件") }
+                            modelFiles.forEach { f -> ListRow(f.name, "§{f.length() / 1024} KB · §{f.extension}") {
+                                if (f.delete()) { refreshFiles(); message = "已删除 §{f.name}" }
+                            } }
+                        }
+                        Page.SEPARATE -> {
+                            SectionTitle("人声 / 伴奏分离")
+                            InfoCard("输入文件", songName, "先在 AI 翻唱页导入歌曲，或重新选择文件。")
+                            Button(onClick = { songPicker.launch(arrayOf("audio/*")) }, modifier = Modifier.fillMaxWidth()) { Text("选择音频") }
+                            Button(onClick = {
+                                scope.launch {
+                                    if (songPath.isBlank()) { message = "请先选择音频"; return@launch }
+                                    try { message = postJson(engineUrl.trimEnd('/') + "/separate", JSONObject().put("input", songPath).toString()) }
+                                    catch (e: Exception) { message = "分离服务不可用：§{e.message}" }
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) { Text("开始分离") }
+                            InfoCard("后端要求", "UVR / Demucs", "分离模型需由后台安装并提供 API。")
+                        }
+                        Page.TRAIN -> {
+                            SectionTitle("训练自己的声音模型")
+                            InfoCard("训练流程", "数据集 → 预处理 → 特征提取 → 训练 → 索引", "需要 RVC 训练环境及足够存储空间。训练 API 尚未接入。")
+                            Button(onClick = { audioMultiPicker.launch(arrayOf("audio/*")) }, modifier = Modifier.fillMaxWidth()) { Text("导入训练音频") }
+                            Text("已选择 §{queue.size} 个待处理文件")
+                        }
+                        Page.BATCH -> {
+                            SectionTitle("批量转换队列")
+                            Button(onClick = { audioMultiPicker.launch(arrayOf("audio/*")) }, modifier = Modifier.fillMaxWidth()) { Text("添加多首歌曲") }
+                            Text("队列：§{queue.size} 个文件")
+                            queue.forEachIndexed { i, item -> ListRow("§{i + 1}. §{File(item).name}", item) { queue = queue.filterIndexed { ix, _ -> ix != i } } }
+                            Button(onClick = { message = "批量任务接口尚未接入后台" }, modifier = Modifier.fillMaxWidth()) { Text("提交批量任务") }
+                        }
+                        Page.TOOLS -> {
+                            SectionTitle("音频工具")
+                            InfoCard("功能入口", "格式转换 / 裁剪 / 音量 / 采样率", "音频处理依赖后台 FFmpeg；处理器尚未接入。")
+                        }
+                        Page.LIBRARY -> {
+                            SectionTitle("本地作品")
+                            Button(onClick = { refreshFiles() }, modifier = Modifier.fillMaxWidth()) { Text("刷新作品列表") }
+                            if (outputFiles.isEmpty()) Text("暂无导出作品。后台完成转换后，需将成品写入作品目录。")
+                            outputFiles.forEach { f -> ListRow(f.name, "§{f.length() / 1024} KB") { message = f.absolutePath } }
+                        }
+                        Page.DOWNLOADS -> {
+                            SectionTitle("模型下载中心")
+                            InfoCard("模型来源", "Hugging Face", "请确认模型许可及声音本人授权。内置下载器尚未接入。")
+                            Button(onClick = { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("https://huggingface.co/models?search=rvc"))) }, modifier = Modifier.fillMaxWidth()) { Text("浏览 RVC 模型库") }
+                            Text("下载后可通过“声音模型库 → 导入模型文件”导入 .pth / .index。")
+                        }
+                        Page.ENGINE -> {
+                            SectionTitle("本地后台服务")
+                            OutlinedTextField(value = engineUrl, onValueChange = { engineUrl = it }, label = { Text("服务地址") }, modifier = Modifier.fillMaxWidth())
+                            InfoCard("连接状态", engineStatus, engineDetails)
+                            Button(onClick = { scope.launch { pingEngine() } }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Refresh, null); Text(" 检测连接") }
+                            InfoCard("默认地址", "http://127.0.0.1:7860", "后台需提供 /health、/models、/convert、/separate 等接口。")
+                        }
+                        Page.DIAGNOSTICS -> {
+                            SectionTitle("运行诊断")
+                            InfoCard("设备", android.os.Build.MODEL, "Android §{android.os.Build.VERSION.RELEASE} · §{android.os.Build.SUPPORTED_ABIS.joinToString()}")
+                            InfoCard("引擎", engineStatus, engineDetails)
+                            InfoCard("存储", "§{context.filesDir.usableSpace / (1024 * 1024)} MB 可用", context.filesDir.absolutePath)
+                            InfoCard("当前状态", message, "可提供后台日志和错误信息进行诊断。")
+                        }
+                        Page.SETTINGS -> {
+                            SectionTitle("应用设置")
+                            InfoCard("运行方式", "APK 前台 + 本地后台服务", "Termux 只负责后台运行，不作为日常操作界面。")
+                            InfoCard("离线模式", "模型下载后可离线使用", "首次下载模型及后台依赖仍需要网络。")
+                            InfoCard("隐私", "文件默认保存在应用私有目录", context.filesDir.absolutePath)
+                            Button(onClick = { refreshFiles(); message = "本地文件索引已刷新" }, modifier = Modifier.fillMaxWidth()) { Text("刷新本地数据") }
+                        }
+                    }
+                    Spacer(Modifier.height(24.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun SectionTitle(text: String) {
+    Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp))
+}
+@Composable private fun StatCard(title: String, value: String, modifier: Modifier = Modifier) {
+    Card(modifier) { Column(Modifier.padding(12.dp)) { Text(title, style = MaterialTheme.typography.labelMedium); Text(value, style = MaterialTheme.typography.titleMedium) } }
+}
+@Composable private fun InfoCard(title: String, value: String, detail: String) {
+    Card(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+        Column(Modifier.padding(14.dp)) {
+            Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary)
+            Text(value, style = MaterialTheme.typography.titleMedium)
+            if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+@Composable private fun ListRow(title: String, detail: String, onDelete: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { Text(title); Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, "删除") }
+    }
+    HorizontalDivider()
+}
+private suspend fun postJson(address: String, body: String): String = withContext(Dispatchers.IO) {
+    val conn = URL(address).openConnection() as HttpURLConnection
+    conn.requestMethod = "POST"; conn.connectTimeout = 5000; conn.readTimeout = 30000; conn.doOutput = true
+    conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+    try {
+        conn.outputStream.use { it.write(body.toByteArray()) }
+        val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+        stream.bufferedReader().use { it.readText() }
+    } finally { conn.disconnect() }
+}
