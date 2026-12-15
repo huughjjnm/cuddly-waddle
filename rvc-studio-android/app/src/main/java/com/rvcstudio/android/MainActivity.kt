@@ -257,11 +257,18 @@ private fun RvcStudioApp(context: Context) {
                                 val detail = "权重 ${weight.length() / 1024} KB · " +
                                     (if (index != null) "索引已关联 · ${index.length() / 1024} KB" else "未提供索引（可选）")
                                 ListRow(stem, detail) {
-                                    weight.delete()
-                                    index?.delete()
-                                    refreshFiles()
-                                    if (selectedModel == weight.name) selectedModel = ""
-                                    message = "已删除音色模型 ${stem}"
+                                    scope.launch {
+                                        try {
+                                            deleteRemoteModel(engineUrl, stem)
+                                            weight.delete()
+                                            index?.delete()
+                                            refreshFiles()
+                                            if (selectedModel == weight.name) selectedModel = ""
+                                            message = "已从 APK 和 Termux 后台删除音色模型：${stem}"
+                                        } catch (e: Exception) {
+                                            message = "后台删除失败，本地模型未删除：${e.message}"
+                                        }
+                                    }
                                 }
                             }
                             val orphanIndexes = modelFiles.filter { it.extension.equals("index", true) &&
@@ -442,6 +449,17 @@ private suspend fun uploadFile(address: String, kind: String, file: File) = with
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
         val response = stream?.bufferedReader()?.use { it.readText() } ?: ""
         if (code !in 200..299) throw IllegalStateException("上传失败 HTTP $code：$response")
+    } finally { conn.disconnect() }
+}
+private suspend fun deleteRemoteModel(address: String, stem: String) = withContext(Dispatchers.IO) {
+    val encoded = java.net.URLEncoder.encode(stem, "UTF-8").replace("+", "%20")
+    val conn = URL(address.trimEnd('/') + "/models/" + encoded).openConnection() as HttpURLConnection
+    conn.requestMethod = "DELETE"; conn.connectTimeout = 5000; conn.readTimeout = 10000
+    try {
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val response = stream?.bufferedReader()?.use { it.readText() } ?: ""
+        if (code !in 200..299) throw IllegalStateException("删除失败 HTTP $code：$response")
     } finally { conn.disconnect() }
 }
 private suspend fun downloadOutput(address: String, relative: String, context: Context): File = withContext(Dispatchers.IO) {
