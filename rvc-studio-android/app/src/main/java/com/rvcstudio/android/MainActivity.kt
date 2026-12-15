@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -77,12 +78,14 @@ private fun RvcStudioApp(context: Context) {
                 conn.connectTimeout = 2500; conn.readTimeout = 2500
                 try { conn.inputStream.bufferedReader().use { it.readText() } } finally { conn.disconnect() }
             }
-            engineStatus = "已连接"; engineDetails = result.take(300)
+            val health = JSONObject(result)
+            engineStatus = if (health.optString("engine") == "configured") "后台已连接 · 推理引擎已配置" else "后台已连接 · 推理引擎未配置"
+            engineDetails = result.take(300)
         } catch (e: Exception) { engineStatus = "未连接"; engineDetails = e.message ?: "无法连接到本地服务" }
     }
     fun copyPicked(uri: Uri, folder: String): File? = try {
         val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "audio_§{System.currentTimeMillis()}"
+            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "audio_${System.currentTimeMillis()}"
         val dir = File(context.filesDir, folder).apply { mkdirs() }
         val safe = name.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_")
         val out = File(dir, safe)
@@ -190,8 +193,8 @@ private fun RvcStudioApp(context: Context) {
                                     if (songPath.isBlank() || selectedModel.isBlank()) { message = "请先选择歌曲和 .pth 模型"; return@launch }
                                     busy = true; message = "正在请求 RVC 后台…"
                                     try {
-                                        val body = JSONObject().put("input", songPath).put("model", selectedModel).put("pitch", pitch.toInt())
-                                        message = "后台响应：" + postJson(engineUrl.trimEnd('/') + "/convert", body.toString())
+                                        val body = JSONObject().put("input", songName).put("model", selectedModel).put("pitch", pitch.toInt())
+                                        message = submitTask(engineUrl, "/convert", body.toString())
                                     } catch (e: Exception) { message = "转换未启动：§{e.message}" }
                                     busy = false
                                 }
@@ -328,6 +331,46 @@ private fun RvcStudioApp(context: Context) {
         IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, "删除") }
     }
     HorizontalDivider()
+}
+private suspend fun uploadFile(address: String, kind: String, file: File) = withContext(Dispatchers.IO) {
+    val encoded = java.net.URLEncoder.encode(file.name, "UTF-8").replace("+", "%20")
+    val conn = URL(address.trimEnd('/') + "/files/" + kind + "/" + encoded).openConnection() as HttpURLConnection
+    conn.requestMethod = "PUT"; conn.connectTimeout = 15000; conn.readTimeout = 120000
+    conn.doOutput = true; conn.setRequestProperty("Content-Type", "application/octet-stream")
+    conn.setFixedLengthStreamingMode(file.length())
+    try {
+        file.inputStream().use { input -> conn.outputStream.use { output -> input.copyTo(output) } }
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val response = stream?.bufferedReader()?.use { it.readText() } ?: ""
+        if (code !in 200..299) throw IllegalStateException("上传失败 HTTP $code：$response")
+    } finally { conn.disconnect() }
+}
+private suspend fun getJson(address: String): String = withContext(Dispatchers.IO) {
+    val conn = URL(address).openConnection() as HttpURLConnection
+    conn.connectTimeout = 5000; conn.readTimeout = 10000
+    try {
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
+        if (code !in 200..299) throw IllegalStateException("HTTP $code：$text")
+        text
+    } finally { conn.disconnect() }
+}
+private suspend fun submitTask(address: String, endpoint: String, body: String): String {
+    val accepted = JSONObject(postJson(address.trimEnd('/') + endpoint, body))
+    val id = accepted.optString("id")
+    if (id.isBlank()) throw IllegalStateException(accepted.optString("error", "后台没有返回任务编号"))
+    repeat(7200) {
+        val state = JSONObject(getJson(address.trimEnd('/') + "/tasks/" + id))
+        when (state.optString("status")) {
+            "completed" -> return state.optJSONObject("result")?.toString() ?: "任务完成"
+            "failed" -> throw IllegalStateException(state.optString("error", "任务失败"))
+            "cancelled" -> throw IllegalStateException("任务已取消")
+        }
+        delay(1000)
+    }
+    throw IllegalStateException("任务等待超时；任务编号：$id")
 }
 private suspend fun postJson(address: String, body: String): String = withContext(Dispatchers.IO) {
     val conn = URL(address).openConnection() as HttpURLConnection
