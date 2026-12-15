@@ -69,8 +69,23 @@ def convert(data,tid):
     args=["--input",str(inp),"--model",str(weight),"--pitch",str(int(data.get("pitch",0))),"--output",str(out)]
     if idx.is_file(): args += ["--index",str(idx)]
     update_task(tid,progress=5,message="正在调用 RVC 推理引擎")
-    log=run_command(os.environ.get("RVC_INFER_COMMAND",""),args)
-    if not out.is_file(): raise RuntimeError("推理命令结束但没有输出文件。请检查引擎适配器。\\n"+log)
+    custom=os.environ.get("RVC_INFER_COMMAND","").strip()
+    if custom:
+        log=run_command(custom,args)
+    else:
+        project=Path(os.environ.get("RVC_PROJECT_ROOT","")).expanduser()
+        cli=project/"infer"/"cli.py"
+        if not cli.is_file():
+            raise RuntimeError("没有找到官方 RVC CLI。请设置 RVC_PROJECT_ROOT 指向 RVC-Project/Retrieval-based-Voice-Conversion-WebUI，并配置兼容的 Python 环境。")
+        argv=shlex.split(os.environ.get("RVC_PYTHON","python"))+[str(cli),"--model",str(weight),
+             "--input",str(inp),"--output",str(out),"--pitch",str(int(data.get("pitch",0))),
+             "--f0-method",str(data.get("f0_method","rmvpe")),"--index-rate",("0.75" if idx.is_file() else "0")]
+        if idx.is_file(): argv += ["--index",str(idx)]
+        proc=subprocess.run(argv,cwd=str(project),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+                            text=True,errors="replace")
+        log=proc.stdout[-12000:]
+        if proc.returncode: raise RuntimeError(log or "RVC 推理失败")
+    if not out.is_file(): raise RuntimeError("推理命令结束但没有输出文件。请检查 RVC CLI 参数和日志。\\n"+log)
     return {"output":str(out),"filename":out.name,"bytes":out.stat().st_size,"log":log}
 
 def separate(data,tid):
