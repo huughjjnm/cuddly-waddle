@@ -65,6 +65,7 @@ private fun RvcStudioApp(context: Context) {
     var trainingDatasetName by remember { mutableStateOf("voice_dataset") }
     var trainingModelName by remember { mutableStateOf("my_voice") }
     var trainingFiles by remember { mutableIntStateOf(0) }
+    var trainingEpochs by remember { mutableIntStateOf(20) }
     var audioFormat by remember { mutableStateOf("wav") }
     var remoteOutputs by remember { mutableStateOf(listOf<Pair<String, String>>()) } }
 
@@ -298,11 +299,14 @@ private fun RvcStudioApp(context: Context) {
                             OutlinedTextField(value = trainingModelName, onValueChange = { trainingModelName = it }, label = { Text("输出模型名称") }, modifier = Modifier.fillMaxWidth())
                             InfoCard("训练数据", "${trainingFiles} 个音频文件", "音频将上传到 Termux 的 RVCStudio/datasets/${trainingDatasetName}。")
                             Button(onClick = { trainingPicker.launch(arrayOf("audio/*")) }, modifier = Modifier.fillMaxWidth()) { Text("导入训练音频") }
+                            SectionTitle("训练轮数：${trainingEpochs}")
+                            Slider(value = trainingEpochs.toFloat(), onValueChange = { trainingEpochs = it.toInt() }, valueRange = 10f..200f, steps = 18)
+                            Text("默认 20 轮；设备使用 CPU 训练时耗时可能较长。", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Button(onClick = {
                                 scope.launch {
                                     if (trainingFiles == 0) { message = "请先导入训练音频"; return@launch }
                                     try {
-                                        val body = JSONObject().put("dataset", trainingDatasetName).put("name", trainingModelName).put("epochs", 200)
+                                        val body = JSONObject().put("dataset", trainingDatasetName).put("name", trainingModelName).put("epochs", trainingEpochs)
                                         message = submitTask(engineUrl, "/train", body.toString())
                                     } catch (e: Exception) { message = "训练任务未完成：${e.message}" }
                                 }
