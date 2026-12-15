@@ -62,6 +62,10 @@ private fun RvcStudioApp(context: Context) {
     var message by remember { mutableStateOf("就绪") }
     var busy by remember { mutableStateOf(false) }
     var queue by remember { mutableStateOf(listOf<String>()) }
+    var trainingDatasetName by remember { mutableStateOf("voice_dataset") }
+    var trainingModelName by remember { mutableStateOf("my_voice") }
+    var trainingFiles by remember { mutableIntStateOf(0) }
+    var audioFormat by remember { mutableStateOf("wav") } }
 
     fun refreshFiles() {
         modelFiles = File(context.filesDir, "models").apply { mkdirs() }
@@ -131,8 +135,23 @@ private fun RvcStudioApp(context: Context) {
         }
     }
     val audioMultiPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        uris.forEach { uri -> copyPicked(uri, "input")?.let { queue = queue + it.absolutePath } }
-        message = "已加入 ${uris.size} 个文件"
+        val imported = uris.mapNotNull { copyPicked(it, "input") }
+        queue = queue + imported.map { it.absolutePath }
+        message = "已加入 ${imported.size} 个文件，正在同步后台…"
+        scope.launch {
+            try { imported.forEach { uploadFile(engineUrl, "input", it) }; message = "批量输入文件已同步到后台" }
+            catch (e: Exception) { message = "文件已保存在 APK，但后台同步失败：${e.message}" }
+        }
+    }
+    val trainingPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val imported = uris.mapNotNull { copyPicked(it, "datasets") }
+        trainingFiles += imported.size
+        scope.launch {
+            try {
+                imported.forEach { uploadDatasetFile(engineUrl, trainingDatasetName, it) }
+                message = "已上传 ${imported.size} 个训练音频到数据集 ${trainingDatasetName}"
+            } catch (e: Exception) { message = "训练音频已在本地导入，但后台同步失败：${e.message}" }
+        }
     }
 
     LaunchedEffect(Unit) { refreshFiles(); pingEngine() }
@@ -267,20 +286,62 @@ private fun RvcStudioApp(context: Context) {
                         }
                         Page.TRAIN -> {
                             SectionTitle("训练自己的声音模型")
-                            InfoCard("训练流程", "数据集 → 预处理 → 特征提取 → 训练 → 索引", "需要 RVC 训练环境及足够存储空间。训练 API 尚未接入。")
-                            Button(onClick = { audioMultiPicker.launch(arrayOf("audio/*")) }, modifier = Modifier.fillMaxWidth()) { Text("导入训练音频") }
-                            Text("已选择 ${queue.size} 个待处理文件")
+                            OutlinedTextField(value = trainingDatasetName, onValueChange = { trainingDatasetName = it }, label = { Text("数据集名称") }, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = trainingModelName, onValueChange = { trainingModelName = it }, label = { Text("输出模型名称") }, modifier = Modifier.fillMaxWidth())
+                            InfoCard("训练数据", "${trainingFiles} 个音频文件", "音频将上传到 Termux 的 RVCStudio/datasets/${trainingDatasetName}。")
+                            Button(onClick = { trainingPicker.launch(arrayOf("audio/*")) }, modifier = Modifier.fillMaxWidth()) { Text("导入训练音频") }
+                            Button(onClick = {
+                                scope.launch {
+                                    if (trainingFiles == 0) { message = "请先导入训练音频"; return@launch }
+                                    try {
+                                        val body = JSONObject().put("dataset", trainingDatasetName).put("name", trainingModelName).put("epochs", 200)
+                                        message = submitTask(engineUrl, "/train", body.toString())
+                                    } catch (e: Exception) { message = "训练任务未完成：${e.message}" }
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) { Text("提交 RVC 训练任务") }
+                            Text(message, color = MaterialTheme.colorScheme.secondary)
                         }
                         Page.BATCH -> {
                             SectionTitle("批量转换队列")
                             Button(onClick = { audioMultiPicker.launch(arrayOf("audio/*")) }, modifier = Modifier.fillMaxWidth()) { Text("添加多首歌曲") }
                             Text("队列：${queue.size} 个文件")
                             queue.forEachIndexed { i, item -> ListRow("${i + 1}. ${File(item).name}", item) { queue = queue.filterIndexed { ix, _ -> ix != i } } }
-                            Button(onClick = { message = "批量任务接口尚未接入后台" }, modifier = Modifier.fillMaxWidth()) { Text("提交批量任务") }
+                            Button(onClick = {
+                                scope.launch {
+                                    if (queue.isEmpty() || selectedModel.isBlank()) { message = "请先添加歌曲并选择声音模型"; return@launch }
+                                    try {
+                                        val items = org.json.JSONArray()
+                                        queue.forEach { items.put(JSONObject().put("input", File(it).name)) }
+                                        val body = JSONObject().put("model", selectedModel).put("pitch", pitch.toInt()).put("items", items)
+                                        val accepted = JSONObject(postJson(engineUrl.trimEnd('/') + "/batch", body.toString()))
+                                        val taskArray = accepted.optJSONArray("tasks") ?: org.json.JSONArray()
+                                        var done = 0
+                                        for (i in 0 until taskArray.length()) {
+                                            val id = taskArray.getJSONObject(i).optString("id")
+                                            if (id.isNotBlank()) { awaitTask(engineUrl, id); done++ }
+                                            message = "批量进度：${done}/${taskArray.length()}"
+                                        }
+                                        message = "批量转换完成：${done} 个任务"
+                                        queue = emptyList(); refreshFiles()
+                                    } catch (e: Exception) { message = "批量任务失败：${e.message}" }
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) { Text("提交批量转换") }
+                            Text(message, color = MaterialTheme.colorScheme.secondary)
                         }
                         Page.TOOLS -> {
                             SectionTitle("音频工具")
-                            InfoCard("功能入口", "格式转换 / 裁剪 / 音量 / 采样率", "音频处理依赖后台 FFmpeg；处理器尚未接入。")
+                            InfoCard("当前输入", songName, "先在 AI 翻唱页选择并同步一首歌曲。")
+                            OutlinedTextField(value = audioFormat, onValueChange = { audioFormat = it.lowercase().take(5) }, label = { Text("输出格式：wav / mp3 / flac / ogg / m4a") }, modifier = Modifier.fillMaxWidth())
+                            Button(onClick = {
+                                scope.launch {
+                                    if (songName.isBlank()) { message = "请先选择歌曲"; return@launch }
+                                    try {
+                                        val body = JSONObject().put("input", songName).put("format", audioFormat.ifBlank { "wav" })
+                                        message = submitTask(engineUrl, "/tools", body.toString())
+                                    } catch (e: Exception) { message = "音频处理失败：${e.message}" }
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) { Text("转换音频格式") }
+                            Text(message, color = MaterialTheme.colorScheme.secondary)
                         }
                         Page.LIBRARY -> {
                             SectionTitle("本地作品")
@@ -359,6 +420,21 @@ private suspend fun uploadFile(address: String, kind: String, file: File) = with
         if (code !in 200..299) throw IllegalStateException("上传失败 HTTP $code：$response")
     } finally { conn.disconnect() }
 }
+private suspend fun uploadDatasetFile(address: String, dataset: String, file: File) = withContext(Dispatchers.IO) {
+    val safeDataset = java.net.URLEncoder.encode(dataset, "UTF-8").replace("+", "%20")
+    val safeName = java.net.URLEncoder.encode(file.name, "UTF-8").replace("+", "%20")
+    val conn = URL(address.trimEnd('/') + "/files/datasets/" + safeDataset + "/" + safeName).openConnection() as HttpURLConnection
+    conn.requestMethod = "PUT"; conn.connectTimeout = 15000; conn.readTimeout = 120000
+    conn.doOutput = true; conn.setRequestProperty("Content-Type", "application/octet-stream")
+    conn.setFixedLengthStreamingMode(file.length())
+    try {
+        file.inputStream().use { input -> conn.outputStream.use { output -> input.copyTo(output) } }
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val response = stream?.bufferedReader()?.use { it.readText() } ?: ""
+        if (code !in 200..299) throw IllegalStateException("训练文件上传失败 HTTP $code：$response")
+    } finally { conn.disconnect() }
+}
 private suspend fun getJson(address: String): String = withContext(Dispatchers.IO) {
     val conn = URL(address).openConnection() as HttpURLConnection
     conn.connectTimeout = 5000; conn.readTimeout = 10000
@@ -370,20 +446,24 @@ private suspend fun getJson(address: String): String = withContext(Dispatchers.I
         text
     } finally { conn.disconnect() }
 }
-private suspend fun submitTask(address: String, endpoint: String, body: String): String {
-    val accepted = JSONObject(postJson(address.trimEnd('/') + endpoint, body))
-    val id = accepted.optString("id")
-    if (id.isBlank()) throw IllegalStateException(accepted.optString("error", "后台没有返回任务编号"))
+private suspend fun awaitTask(address: String, id: String): JSONObject {
     repeat(7200) {
         val state = JSONObject(getJson(address.trimEnd('/') + "/tasks/" + id))
         when (state.optString("status")) {
-            "completed" -> return state.optJSONObject("result")?.toString() ?: "任务完成"
+            "completed" -> return state
             "failed" -> throw IllegalStateException(state.optString("error", "任务失败"))
             "cancelled" -> throw IllegalStateException("任务已取消")
         }
         delay(1000)
     }
     throw IllegalStateException("任务等待超时；任务编号：$id")
+}
+private suspend fun submitTask(address: String, endpoint: String, body: String): String {
+    val accepted = JSONObject(postJson(address.trimEnd('/') + endpoint, body))
+    val id = accepted.optString("id")
+    if (id.isBlank()) throw IllegalStateException(accepted.optString("error", "后台没有返回任务编号"))
+    val state = awaitTask(address, id)
+    return state.optJSONObject("result")?.toString() ?: "任务完成"
 }
 private suspend fun postJson(address: String, body: String): String = withContext(Dispatchers.IO) {
     val conn = URL(address).openConnection() as HttpURLConnection
