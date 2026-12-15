@@ -79,6 +79,8 @@ private fun RvcStudioApp(context: Context) {
     var audioStart by remember { mutableStateOf("0") }
     var audioDuration by remember { mutableStateOf("") }
     var audioGain by remember { mutableStateOf("0") }
+    var catalogQuery by remember { mutableStateOf("RVC") }
+    var catalogResults by remember { mutableStateOf(listOf<Triple<String, Long, Long>>()) }
     var modelRepo by remember { mutableStateOf("") }
     var modelWeightFilename by remember { mutableStateOf("model.pth") }
     var modelIndexFilename by remember { mutableStateOf("") } }
@@ -427,10 +429,44 @@ private fun RvcStudioApp(context: Context) {
                             Text(message, color = MaterialTheme.colorScheme.secondary)
                         }
                         Page.DOWNLOADS -> {
-                            SectionTitle("模型下载中心")
-                            InfoCard("模型来源", "Hugging Face", "请确认模型许可及声音本人授权。内置下载器尚未接入。")
-                            Button(onClick = { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("https://huggingface.co/models?search=rvc"))) }, modifier = Modifier.fillMaxWidth()) { Text("浏览 RVC 模型库") }
-                            Text("下载后可通过“声音模型库 → 导入模型文件”导入 .pth / .index。")
+                            SectionTitle("Hugging Face 模型下载")
+                            OutlinedTextField(value = catalogQuery, onValueChange = { catalogQuery = it }, label = { Text("搜索模型") }, modifier = Modifier.fillMaxWidth())
+                            Button(onClick = {
+                                scope.launch {
+                                    try {
+                                        val encoded = java.net.URLEncoder.encode(catalogQuery, "UTF-8").replace("+", "%20")
+                                        val array = JSONObject(getJson(engineUrl.trimEnd('/') + "/catalog?q=" + encoded)).optJSONArray("models") ?: org.json.JSONArray()
+                                        catalogResults = (0 until array.length()).map { i ->
+                                            val item = array.getJSONObject(i)
+                                            Triple(item.optString("id"), item.optLong("downloads"), item.optLong("likes"))
+                                        }
+                                        message = "找到 ${catalogResults.size} 个模型仓库"
+                                    } catch (e: Exception) { message = "模型搜索失败：${e.message}" }
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) { Text("搜索模型仓库") }
+                            catalogResults.forEach { (id, downloads, likes) ->
+                                ListRow(id, "下载 ${downloads} · 喜欢 ${likes}") { modelRepo = id }
+                            }
+                            OutlinedTextField(value = modelRepo, onValueChange = { modelRepo = it }, label = { Text("仓库 ID（作者/仓库）") }, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = modelWeightFilename, onValueChange = { modelWeightFilename = it }, label = { Text(".pth 文件名") }, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = modelIndexFilename, onValueChange = { modelIndexFilename = it }, label = { Text(".index 文件名（可选）") }, modifier = Modifier.fillMaxWidth())
+                            Button(onClick = {
+                                scope.launch {
+                                    try {
+                                        val files = org.json.JSONArray().put(modelWeightFilename.trim())
+                                        if (modelIndexFilename.isNotBlank()) files.put(modelIndexFilename.trim())
+                                        val body = JSONObject().put("repo_id", modelRepo.trim()).put("files", files)
+                                        postJson(engineUrl.trimEnd('/') + "/download-model", body.toString())
+                                        downloadModelFile(engineUrl, modelWeightFilename.trim(), context)
+                                        if (modelIndexFilename.isNotBlank()) downloadModelFile(engineUrl, modelIndexFilename.trim(), context)
+                                        refreshFiles()
+                                        selectedModel = modelWeightFilename.trim()
+                                        message = "模型下载并导入完成"
+                                    } catch (e: Exception) { message = "模型下载失败：${e.message}" }
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) { Text("下载并导入模型") }
+                            Text("请使用允许下载及使用的模型，并确认音色授权。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(message, color = MaterialTheme.colorScheme.secondary)
                         }
                         Page.ENGINE -> {
                             SectionTitle("本地后台服务")
