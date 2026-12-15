@@ -65,7 +65,8 @@ private fun RvcStudioApp(context: Context) {
     var trainingDatasetName by remember { mutableStateOf("voice_dataset") }
     var trainingModelName by remember { mutableStateOf("my_voice") }
     var trainingFiles by remember { mutableIntStateOf(0) }
-    var audioFormat by remember { mutableStateOf("wav") } }
+    var audioFormat by remember { mutableStateOf("wav") }
+    var remoteOutputs by remember { mutableStateOf(listOf<Pair<String, String>>()) } }
 
     fun refreshFiles() {
         modelFiles = File(context.filesDir, "models").apply { mkdirs() }
@@ -345,9 +346,32 @@ private fun RvcStudioApp(context: Context) {
                         }
                         Page.LIBRARY -> {
                             SectionTitle("本地作品")
-                            Button(onClick = { refreshFiles() }, modifier = Modifier.fillMaxWidth()) { Text("刷新作品列表") }
-                            if (outputFiles.isEmpty()) Text("暂无导出作品。后台完成转换后，需将成品写入作品目录。")
-                            outputFiles.forEach { f -> ListRow(f.name, "${f.length() / 1024} KB") { message = f.absolutePath } }
+                            Button(onClick = {
+                                scope.launch {
+                                    try {
+                                        val array = JSONObject(getJson(engineUrl.trimEnd('/') + "/outputs")).optJSONArray("outputs") ?: org.json.JSONArray()
+                                        remoteOutputs = (0 until array.length()).map { i ->
+                                            val item = array.getJSONObject(i)
+                                            item.optString("name") to item.optString("path")
+                                        }
+                                        message = "已刷新后台作品：${remoteOutputs.size} 个"
+                                    } catch (e: Exception) { message = "读取后台作品失败：${e.message}" }
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) { Text("刷新后台作品列表") }
+                            if (remoteOutputs.isEmpty() && outputFiles.isEmpty()) Text("暂无作品。完成转换后可在此下载结果。")
+                            remoteOutputs.forEach { (name, relative) ->
+                                ListRow(name, "后台作品 · 点击下载到本机") {
+                                    scope.launch {
+                                        try {
+                                            val file = downloadOutput(engineUrl, relative, context)
+                                            message = "已下载：${file.absolutePath}"
+                                            refreshFiles()
+                                        } catch (e: Exception) { message = "下载失败：${e.message}" }
+                                    }
+                                }
+                            }
+                            outputFiles.forEach { f -> ListRow(f.name, "${f.length() / 1024} KB · APK 本地副本") { message = f.absolutePath } }
+                            Text(message, color = MaterialTheme.colorScheme.secondary)
                         }
                         Page.DOWNLOADS -> {
                             SectionTitle("模型下载中心")
@@ -418,6 +442,19 @@ private suspend fun uploadFile(address: String, kind: String, file: File) = with
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
         val response = stream?.bufferedReader()?.use { it.readText() } ?: ""
         if (code !in 200..299) throw IllegalStateException("上传失败 HTTP $code：$response")
+    } finally { conn.disconnect() }
+}
+private suspend fun downloadOutput(address: String, relative: String, context: Context): File = withContext(Dispatchers.IO) {
+    val encoded = relative.split("/").joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+    val conn = URL(address.trimEnd('/') + "/download/" + encoded).openConnection() as HttpURLConnection
+    conn.connectTimeout = 10000; conn.readTimeout = 120000
+    try {
+        val code = conn.responseCode
+        if (code !in 200..299) throw IllegalStateException("HTTP $code")
+        val dir = File(context.filesDir, "outputs").apply { mkdirs() }
+        val target = File(dir, File(relative).name)
+        conn.inputStream.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+        target
     } finally { conn.disconnect() }
 }
 private suspend fun uploadDatasetFile(address: String, dataset: String, file: File) = withContext(Dispatchers.IO) {
