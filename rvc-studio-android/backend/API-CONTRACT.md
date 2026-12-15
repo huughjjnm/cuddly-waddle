@@ -5,6 +5,8 @@ The Termux service binds to 127.0.0.1:7860 by default and stores its files under
 ## Read
 - GET /health — API status and engine capability flags
 - GET /models — .pth models with optional same-stem .index pairing
+- GET /catalog?q={query} — search Hugging Face model repositories
+- POST /download-model JSON: {"repo_id":"author/repository","files":["voice.pth","voice.index"]} — download model files into the backend library
 - GET /outputs — output file listing
 - GET /tasks and GET /tasks/{id} — task queue/status/result
 - GET /download/{relative-output-path} — download an output
@@ -16,7 +18,7 @@ The Termux service binds to 127.0.0.1:7860 by default and stores its files under
 - PUT /files/datasets/{dataset}/{filename} — raw training audio bytes
 
 ## Tasks
-- POST /convert JSON: {"input":"song.wav","model":"voice","pitch":0}
+- POST /convert JSON: {"input":"song.wav","model":"voice","pitch":0,"f0_method":"rmvpe","index_rate":0.75,"resample_sr":0,"rms_mix_rate":1.0,"protect":0.33}
 - POST /separate JSON: {"input":"song.wav","model":"htdemucs"}
 - POST /train JSON: {"dataset":"voice_dataset","name":"voice","epochs":200}
 - POST /tools JSON: {"input":"song.wav","format":"wav","start":0,"duration":30,"gain":0}
