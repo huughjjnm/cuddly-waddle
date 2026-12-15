@@ -133,8 +133,18 @@ class Handler(BaseHTTPRequestHandler):
               "engine":"configured" if infer else "not_configured"})
         elif path=="/models": self.send_json(200,{"models":models_list()})
         elif path=="/outputs":
-            self.send_json(200,{"outputs":[{"name":p.name,"path":str(p),"bytes":p.stat().st_size}
+            self.send_json(200,{"outputs":[{"name":p.name,"path":p.relative_to(OUTPUTS).as_posix(),"bytes":p.stat().st_size}
               for p in OUTPUTS.rglob("*") if p.is_file()]})
+        elif path.startswith("/download/"):
+            rel=unquote(path[len("/download/"):])
+            target=inside(OUTPUTS/rel,OUTPUTS)
+            if not target.is_file(): return self.send_json(404,{"error":"作品不存在"})
+            size=target.stat().st_size
+            self.send_response(200); self.send_header("Content-Type","application/octet-stream")
+            self.send_header("Content-Length",str(size))
+            self.send_header("Content-Disposition",f'attachment; filename="{target.name}"')
+            self.end_headers()
+            with open(target,"rb") as stream: shutil.copyfileobj(stream,self.wfile)
         elif path=="/tasks":
             with lock: values=list(tasks.values())
             self.send_json(200,{"tasks":values[-100:]})
