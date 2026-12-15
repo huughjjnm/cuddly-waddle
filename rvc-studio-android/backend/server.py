@@ -179,6 +179,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Disposition",f'attachment; filename="{target.name}"')
             self.end_headers()
             with open(target,"rb") as stream: shutil.copyfileobj(stream,self.wfile)
+        elif path.startswith("/model-files/"):
+            name=safe_name(path[len("/model-files/"):])
+            target=inside(MODELS/name,MODELS)
+            if not target.is_file(): return self.send_json(404,{"error":"模型文件不存在"})
+            self.send_response(200); self.send_header("Content-Type","application/octet-stream")
+            self.send_header("Content-Length",str(target.stat().st_size))
+            self.end_headers()
+            with open(target,"rb") as stream: shutil.copyfileobj(stream,self.wfile)
         elif path=="/tasks":
             with lock: values=list(tasks.values())
             self.send_json(200,{"tasks":values[-100:]})
