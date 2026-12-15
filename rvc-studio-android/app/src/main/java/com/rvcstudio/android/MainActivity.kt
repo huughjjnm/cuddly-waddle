@@ -308,6 +308,11 @@ private fun RvcStudioApp(context: Context) {
                                     try {
                                         val body = JSONObject().put("dataset", trainingDatasetName).put("name", trainingModelName).put("epochs", trainingEpochs)
                                         message = submitTask(engineUrl, "/train", body.toString())
+                                        val trained = downloadModelFile(engineUrl, trainingModelName + ".pth", context)
+                                        try { downloadModelFile(engineUrl, trainingModelName + ".index", context) } catch (_: Exception) { }
+                                        refreshFiles()
+                                        selectedModel = trained.name
+                                        message = "训练完成，模型已导入本机模型库：${trained.name}"
                                     } catch (e: Exception) { message = "训练任务未完成：${e.message}" }
                                 }
                             }, modifier = Modifier.fillMaxWidth()) { Text("提交 RVC 训练任务") }
@@ -453,6 +458,19 @@ private suspend fun uploadFile(address: String, kind: String, file: File) = with
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
         val response = stream?.bufferedReader()?.use { it.readText() } ?: ""
         if (code !in 200..299) throw IllegalStateException("上传失败 HTTP $code：$response")
+    } finally { conn.disconnect() }
+}
+private suspend fun downloadModelFile(address: String, filename: String, context: Context): File = withContext(Dispatchers.IO) {
+    val encoded = java.net.URLEncoder.encode(filename, "UTF-8").replace("+", "%20")
+    val conn = URL(address.trimEnd('/') + "/model-files/" + encoded).openConnection() as HttpURLConnection
+    conn.connectTimeout = 10000; conn.readTimeout = 120000
+    try {
+        val code = conn.responseCode
+        if (code !in 200..299) throw IllegalStateException("模型下载失败 HTTP $code")
+        val dir = File(context.filesDir, "models").apply { mkdirs() }
+        val target = File(dir, filename)
+        conn.inputStream.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+        target
     } finally { conn.disconnect() }
 }
 private suspend fun deleteRemoteModel(address: String, stem: String) = withContext(Dispatchers.IO) {
