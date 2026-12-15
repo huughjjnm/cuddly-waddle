@@ -81,11 +81,9 @@ private fun RvcStudioApp(context: Context) {
     var audioGain by remember { mutableStateOf("0") }
     var catalogQuery by remember { mutableStateOf("RVC") }
     var catalogResults by remember { mutableStateOf(listOf<Triple<String, Long, Long>>()) }
-    var catalogQuery by remember { mutableStateOf("RVC") }
-    var catalogResults by remember { mutableStateOf(listOf<Triple<String, Long, Long>>()) }
     var modelRepo by remember { mutableStateOf("") }
     var modelWeightFilename by remember { mutableStateOf("model.pth") }
-    var modelIndexFilename by remember { mutableStateOf("") } }
+    var modelIndexFilename by remember { mutableStateOf("") }
 
     fun refreshFiles() {
         modelFiles = File(context.filesDir, "models").apply { mkdirs() }
