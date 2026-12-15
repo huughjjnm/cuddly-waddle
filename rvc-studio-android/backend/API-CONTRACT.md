@@ -8,6 +8,7 @@ The Termux service binds to 127.0.0.1:7860 by default and stores its files under
 - GET /outputs — output file listing
 - GET /tasks and GET /tasks/{id} — task queue/status/result
 - GET /download/{relative-output-path} — download an output
+- GET /model-files/{filename} — download a model file
 
 ## Upload
 - PUT /files/input/{filename} — raw audio bytes
@@ -25,6 +26,8 @@ Task endpoints return HTTP 202 and a task ID. Poll GET /tasks/{id}. Completed ta
 
 ## Engine integration
 Inference can use the official RVC project's infer/cli.py when RVC_PROJECT_ROOT points to a compatible installation and RVC_PYTHON selects its Python runtime. Otherwise RVC_INFER_COMMAND can point to an adapter accepting --input, --model, --pitch, --output and optional --index.
+
+Training has a CPU-first adapter (rvc_train_adapter.py) for the official RVC v1/40k pipeline. It runs dataset slicing, PM F0 extraction, HuBERT features, model training, and FAISS index generation. It requires the official RVC project, its pretrained G/D weights, HuBERT assets, and compatible Python dependencies. The generated .pth and optional .index are copied back into the shared backend model directory.
 
 Separation invokes Demucs through python -m demucs by default. Audio format conversion uses FFmpeg. Training is exposed as a task API but requires a compatible RVC_TRAIN_COMMAND adapter; the current app does not claim that training is operational until this runtime is supplied and validated.
 
