@@ -211,6 +211,16 @@ class Handler(BaseHTTPRequestHandler):
                 item=tasks.get(tid)
                 if item and item["status"]=="queued": item.update(status="cancelled",message="已取消")
             return self.send_json(200,{"ok":True})
+        if path.startswith("/models/"):
+            try:
+                stem=safe_name(path.split("/",2)[2])
+                stem=Path(stem).stem
+                removed=[]
+                for suffix in (".pth",".index"):
+                    target=inside(MODELS/(stem+suffix),MODELS)
+                    if target.is_file(): target.unlink(); removed.append(target.name)
+                return self.send_json(200,{"ok":True,"removed":removed})
+            except Exception as e: return self.send_json(400,{"error":str(e)})
         self.send_json(404,{"error":"接口不存在"})
 
 if __name__=="__main__":
