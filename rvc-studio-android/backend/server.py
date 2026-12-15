@@ -103,10 +103,23 @@ def train(data,tid):
     dataset=safe_name(data.get("dataset","")); folder=inside(DATASETS/dataset,DATASETS)
     if not folder.is_dir() or not any(folder.iterdir()): raise ValueError("训练数据集不存在或为空")
     name=safe_name(data.get("name","rvc_voice"))
-    update_task(tid,progress=2,message="正在提交 RVC 训练流程")
-    log=run_command(os.environ.get("RVC_TRAIN_COMMAND",""),
-      ["--dataset",str(folder),"--name",name,"--epochs",str(max(1,min(1000,int(data.get("epochs",200)))))])
-    return {"name":name,"log":log}
+    update_task(tid,progress=2,message="正在准备 RVC 数据集与训练流程")
+    custom=os.environ.get("RVC_TRAIN_COMMAND","").strip()
+    epochs=max(1,min(200,int(data.get("epochs",20))))
+    if custom:
+        log=run_command(custom,["--dataset",str(folder),"--name",name,"--epochs",str(epochs)])
+    else:
+        project=Path(os.environ.get("RVC_PROJECT_ROOT","")).expanduser()
+        adapter=Path(__file__).with_name("rvc_train_adapter.py")
+        if not (project/"train"/"train.py").is_file() or not adapter.is_file():
+            raise RuntimeError("没有配置官方 RVC 训练环境。请设置 RVC_PROJECT_ROOT，并安装官方 RVC 训练依赖。")
+        argv=shlex.split(os.environ.get("RVC_PYTHON","python"))+[str(adapter),"--project",str(project),
+             "--dataset",str(folder),"--name",name,"--epochs",str(epochs),"--output-models",str(MODELS)]
+        proc=subprocess.run(argv,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors="replace")
+        log=proc.stdout[-16000:]
+        if proc.returncode: raise RuntimeError(log or "RVC 训练失败")
+    return {"name":name,"log":log,"model":str(MODELS/(name+".pth")),
+            "index":str(MODELS/(name+".index")) if (MODELS/(name+".index")).is_file() else None}
 
 def audio_tool(data,tid):
     inp=inside(INPUTS/safe_name(data.get("input","")),INPUTS)
@@ -143,10 +156,14 @@ class Handler(BaseHTTPRequestHandler):
             project=Path(os.environ.get("RVC_PROJECT_ROOT","")).expanduser()
             official_cli=(project/"infer"/"cli.py").is_file()
             infer=bool(os.environ.get("RVC_INFER_COMMAND","").strip()) or official_cli
+            training_adapter=Path(__file__).with_name("rvc_train_adapter.py").is_file()
+            training_assets=all((project/x).is_file() for x in ("train/train.py","configs/v1/40k.json",
+                "assets/pretrained/f0G40k.pth","assets/pretrained/f0D40k.pth","assets/hubert_base/config.json"))
+            training=bool(os.environ.get("RVC_TRAIN_COMMAND","").strip()) or (training_adapter and training_assets)
             self.send_json(200,{"ok":True,"service":"RVC Studio","version":"0.2.0","root":str(ROOT),
               "capabilities":{"model_management":True,"task_queue":True,"audio_tools":shutil.which("ffmpeg") is not None,
               "separation":shutil.which("demucs") is not None,"conversion_engine_configured":infer,
-              "training_engine_configured":bool(os.environ.get("RVC_TRAIN_COMMAND","").strip())},
+              "training_engine_configured":training},
               "engine":"configured" if infer else "not_configured"})
         elif path=="/models": self.send_json(200,{"models":models_list()})
         elif path=="/outputs":
