@@ -312,15 +312,17 @@ private fun RvcStudioApp(context: Context) {
                         Page.SEPARATE -> {
                             SectionTitle("人声 / 伴奏分离")
                             InfoCard("输入文件", songName, "先在 AI 翻唱页导入歌曲，或重新选择文件。")
+                            OutlinedTextField(value = separateModel, onValueChange = { separateModel = it }, label = { Text("Demucs 模型名称") }, modifier = Modifier.fillMaxWidth())
                             Button(onClick = { songPicker.launch(arrayOf("audio/*")) }, modifier = Modifier.fillMaxWidth()) { Text("选择音频") }
                             Button(onClick = {
                                 scope.launch {
                                     if (songPath.isBlank()) { message = "请先选择音频"; return@launch }
-                                    try { message = submitTask(engineUrl, "/separate", JSONObject().put("input", songName).toString()) }
+                                    try { message = submitTask(engineUrl, "/separate", JSONObject().put("input", songName).put("model", separateModel).toString()) }
                                     catch (e: Exception) { message = "分离服务不可用：${e.message}" }
                                 }
                             }, modifier = Modifier.fillMaxWidth()) { Text("开始分离") }
-                            InfoCard("后端要求", "UVR / Demucs", "分离模型需由后台安装并提供 API。")
+                            InfoCard("分离输出", "人声 + 伴奏", "Demucs two-stems 模式会输出 vocals 与 no_vocals 两条音轨。")
+                            Text(message, color = MaterialTheme.colorScheme.secondary)
                         }
                         Page.TRAIN -> {
                             SectionTitle("训练自己的声音模型")
@@ -378,11 +380,17 @@ private fun RvcStudioApp(context: Context) {
                             SectionTitle("音频工具")
                             InfoCard("当前输入", songName, "先在 AI 翻唱页选择并同步一首歌曲。")
                             OutlinedTextField(value = audioFormat, onValueChange = { audioFormat = it.lowercase().take(5) }, label = { Text("输出格式：wav / mp3 / flac / ogg / m4a") }, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = audioStart, onValueChange = { audioStart = it }, label = { Text("裁剪起点（秒）") }, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = audioDuration, onValueChange = { audioDuration = it }, label = { Text("时长（秒，留空为完整音频）") }, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = audioGain, onValueChange = { audioGain = it }, label = { Text("音量增益（dB）") }, modifier = Modifier.fillMaxWidth())
                             Button(onClick = {
                                 scope.launch {
                                     if (songName.isBlank()) { message = "请先选择歌曲"; return@launch }
                                     try {
                                         val body = JSONObject().put("input", songName).put("format", audioFormat.ifBlank { "wav" })
+                                        audioStart.toDoubleOrNull()?.let { body.put("start", it) }
+                                        audioDuration.toDoubleOrNull()?.let { body.put("duration", it) }
+                                        audioGain.toDoubleOrNull()?.let { body.put("gain", it) }
                                         message = submitTask(engineUrl, "/tools", body.toString())
                                     } catch (e: Exception) { message = "音频处理失败：${e.message}" }
                                 }
