@@ -140,7 +140,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path=urlparse(self.path).path.rstrip("/") or "/"
         if path=="/health":
-            infer=bool(os.environ.get("RVC_INFER_COMMAND","").strip())
+            project=Path(os.environ.get("RVC_PROJECT_ROOT","")).expanduser()
+            official_cli=(project/"infer"/"cli.py").is_file()
+            infer=bool(os.environ.get("RVC_INFER_COMMAND","").strip()) or official_cli
             self.send_json(200,{"ok":True,"service":"RVC Studio","version":"0.2.0","root":str(ROOT),
               "capabilities":{"model_management":True,"task_queue":True,"audio_tools":shutil.which("ffmpeg") is not None,
               "separation":shutil.which("demucs") is not None,"conversion_engine_configured":infer,
