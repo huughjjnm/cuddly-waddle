@@ -17,7 +17,7 @@ Android Compose front end plus a Termux-hosted local backend. Project is isolate
 - Termux backend setup: see backend/README-TERMUX.md.
 - RVC inference requires the official RVC project and a Python environment with its dependencies. Android/Termux ARM64 PyTorch compatibility has not yet been validated on the target device.
 - Demucs requires its Python package and a compatible PyTorch runtime.
-- The training page uploads a dataset and submits a task, but the RVC training adapter is not yet implemented. The backend reports this as unavailable instead of claiming success.
+- The training page uploads a dataset and submits the CPU-first official RVC v1/40k training adapter. It requires pretrained G/D weights, HuBERT assets, FAISS, and a compatible Python/PyTorch environment; Android/Termux ARM64 execution remains unverified.
 - Hardware acceleration for the tablet is not yet implemented or verified.
 
 ## Build
