@@ -98,9 +98,21 @@ private fun RvcStudioApp(context: Context) {
         }
     }
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        var count = 0
-        uris.forEach { if (copyPicked(it, "models") != null) count++ }
-        refreshFiles(); message = "已导入 §{count} 个模型文件"
+        var pthCount = 0
+        var indexCount = 0
+        uris.forEach { uri ->
+            val pickedName = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: ""
+            val ext = pickedName.substringAfterLast('.', "").lowercase()
+            if (ext == "pth" || ext == "index") {
+                val copied = copyPicked(uri, "models")
+                if (copied != null) {
+                    if (ext == "pth") pthCount++ else indexCount++
+                }
+            }
+        }
+        refreshFiles()
+        message = "已导入 §{pthCount} 个权重文件、§{indexCount} 个索引文件；同名文件会自动组合为一个音色模型"
     }
     val audioMultiPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         uris.forEach { uri -> copyPicked(uri, "input")?.let { queue = queue + it.absolutePath } }
@@ -191,11 +203,38 @@ private fun RvcStudioApp(context: Context) {
                         }
                         Page.MODELS -> {
                             SectionTitle("本地模型库")
-                            Text("支持导入 RVC .pth 模型及可选 .index 索引文件。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Button(onClick = { modelPicker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Add, null); Text(" 导入模型文件") }
-                            modelFiles.forEach { f -> ListRow(f.name, "§{f.length() / 1024} KB · §{f.extension}") {
-                                if (f.delete()) { refreshFiles(); message = "已删除 §{f.name}" }
-                            } }
+                            Text(".pth 权重与同名 .index 索引会自动配对，作为一个音色模型显示；.index 是可选文件。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Button(onClick = { modelPicker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Add, null); Text(" 一次选择模型文件（.pth + .index）") }
+                            val groupedModels = modelFiles.filter { it.extension.equals("pth", true) }
+                                .map { weight ->
+                                    val stem = weight.nameWithoutExtension
+                                    val index = modelFiles.firstOrNull {
+                                        it.extension.equals("index", true) &&
+                                        it.nameWithoutExtension.equals(stem, true)
+                                    }
+                                    Triple(weight, index, stem)
+                                }
+                            if (groupedModels.isEmpty()) {
+                                Text("尚无音色模型。请同时选择同一模型的 .pth 和 .index 文件；没有索引文件的模型也可以导入。")
+                            }
+                            groupedModels.forEach { (weight, index, stem) ->
+                                val detail = "权重 §{weight.length() / 1024} KB · " +
+                                    (if (index != null) "索引已关联 · §{index.length() / 1024} KB" else "未提供索引（可选）")
+                                ListRow(stem, detail) {
+                                    weight.delete()
+                                    index?.delete()
+                                    refreshFiles()
+                                    if (selectedModel == weight.name) selectedModel = ""
+                                    message = "已删除音色模型 §{stem}"
+                                }
+                            }
+                            val orphanIndexes = modelFiles.filter { it.extension.equals("index", true) &&
+                                modelFiles.none { f -> f.extension.equals("pth", true) && f.nameWithoutExtension.equals(it.nameWithoutExtension, true) } }
+                            orphanIndexes.forEach { f ->
+                                ListRow("未匹配索引：§{f.name}", "请导入对应的 .pth 权重文件") {
+                                    f.delete(); refreshFiles(); message = "已删除未匹配索引"
+                                }
+                            }
                         }
                         Page.SEPARATE -> {
                             SectionTitle("人声 / 伴奏分离")
