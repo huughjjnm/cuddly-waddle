@@ -8,8 +8,10 @@ Android Compose front end plus a Termux-hosted local backend. Project is isolate
 - A .pth file and same-stem optional .index are displayed and managed as one voice model.
 - APK uploads imported audio, model and training files to the Termux backend.
 - Python standard-library HTTP server with local task queue and task polling.
-- Official RVC offline inference CLI integration when a compatible RVC Python runtime is configured.
-- Demucs task integration, FFmpeg audio format conversion, batch conversion queue.
+- Official RVC offline inference CLI integration with F0 method, pitch, index blend, RMS envelope, consonant protection and resampling controls.
+- Demucs two-stem vocal/accompaniment separation with selectable model.
+- FFmpeg audio conversion, trim, duration and gain controls; batch conversion queue.
+- Hugging Face model catalog search and direct .pth/.index download into the unified model library.
 - Output listing and download from the backend.
 - Model-pair deletion is synchronized between APK and backend.
 
@@ -21,6 +23,6 @@ Android Compose front end plus a Termux-hosted local backend. Project is isolate
 - Hardware acceleration for the tablet is not yet implemented or verified.
 
 ## Build
-The APK workflow is manual-only while source implementation continues. It can be run from GitHub Actions using workflow_dispatch when an APK build is explicitly requested.
+The APK is built by the GitHub Actions workflow. The workflow supports manual execution and source-push builds.
 
 Backend API contract: backend/API-CONTRACT.md.
