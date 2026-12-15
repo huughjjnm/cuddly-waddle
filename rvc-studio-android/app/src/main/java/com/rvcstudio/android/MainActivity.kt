@@ -447,7 +447,7 @@ private fun RvcStudioApp(context: Context) {
                                 }
                             }, modifier = Modifier.fillMaxWidth()) { Text("搜索模型仓库") }
                             catalogResults.forEach { (id, downloads, likes) ->
-                                ListRow(id, "下载 " + downloads + " · 喜欢 " + likes) { modelRepo = id }
+                                ListRow(id, "下载 " + downloads + " · 喜欢 " + likes, Icons.Default.Download) { modelRepo = id }
                             }
                             OutlinedTextField(value = modelRepo, onValueChange = { modelRepo = it }, label = { Text("仓库 ID（作者/仓库）") }, modifier = Modifier.fillMaxWidth())
                             OutlinedTextField(value = modelWeightFilename, onValueChange = { modelWeightFilename = it }, label = { Text(".pth 文件名") }, modifier = Modifier.fillMaxWidth())
@@ -514,10 +514,10 @@ private fun RvcStudioApp(context: Context) {
         }
     }
 }
-@Composable private fun ListRow(title: String, detail: String, onDelete: () -> Unit) {
+@Composable private fun ListRow(title: String, detail: String, actionIcon: ImageVector = Icons.Default.Delete, onDelete: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) { Text(title); Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, "删除") }
+        IconButton(onClick = onDelete) { Icon(actionIcon, "操作") }
     }
     HorizontalDivider()
 }
