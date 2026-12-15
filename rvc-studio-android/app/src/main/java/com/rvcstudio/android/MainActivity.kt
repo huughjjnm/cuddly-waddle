@@ -96,13 +96,19 @@ private fun RvcStudioApp(context: Context) {
     val songPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val f = copyPicked(uri, "input")
-            if (f != null) { songName = f.name; songPath = f.absolutePath; message = "已导入 §{f.name}" }
-            else message = "导入失败"
+            if (f != null) {
+                songName = f.name; songPath = f.absolutePath; message = "已导入 ${f.name}，正在同步到后台…"
+                scope.launch {
+                    try { uploadFile(engineUrl, "input", f); message = "歌曲已同步到本地后台：${f.name}" }
+                    catch (e: Exception) { message = "APK 已保存歌曲，但后台同步失败：${e.message}" }
+                }
+            } else message = "导入失败"
         }
     }
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         var pthCount = 0
         var indexCount = 0
+        val imported = mutableListOf<File>()
         uris.forEach { uri ->
             val pickedName = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                 ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: ""
@@ -110,16 +116,23 @@ private fun RvcStudioApp(context: Context) {
             if (ext == "pth" || ext == "index") {
                 val copied = copyPicked(uri, "models")
                 if (copied != null) {
+                    imported.add(copied)
                     if (ext == "pth") pthCount++ else indexCount++
                 }
             }
         }
         refreshFiles()
-        message = "已导入 §{pthCount} 个权重文件、§{indexCount} 个索引文件；同名文件会自动组合为一个音色模型"
+        message = "已导入 ${pthCount} 个权重文件、${indexCount} 个索引文件；正在同步到后台…"
+        scope.launch {
+            try {
+                imported.forEach { uploadFile(engineUrl, "models", it) }
+                message = "模型文件已同步：${pthCount} 个权重、${indexCount} 个索引；同名文件作为一个音色模型"
+            } catch (e: Exception) { message = "本地导入完成，但后台同步失败：${e.message}" }
+        }
     }
     val audioMultiPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         uris.forEach { uri -> copyPicked(uri, "input")?.let { queue = queue + it.absolutePath } }
-        message = "已加入 §{uris.size} 个文件"
+        message = "已加入 ${uris.size} 个文件"
     }
 
     LaunchedEffect(Unit) { refreshFiles(); pingEngine() }
@@ -185,7 +198,7 @@ private fun RvcStudioApp(context: Context) {
                                     }
                                 }
                             }
-                            SectionTitle("音调调整：§{pitch.toInt()} 半音")
+                            SectionTitle("音调调整：${pitch.toInt()} 半音")
                             Slider(value = pitch, onValueChange = { pitch = it }, valueRange = -12f..12f)
                             InfoCard("转换说明", "需要本地 RVC 引擎", "当前 APK 提供界面和文件管理；实际推理需要兼容的 RVC 后台服务。")
                             Button(onClick = {
@@ -195,7 +208,7 @@ private fun RvcStudioApp(context: Context) {
                                     try {
                                         val body = JSONObject().put("input", songName).put("model", selectedModel).put("pitch", pitch.toInt())
                                         message = submitTask(engineUrl, "/convert", body.toString())
-                                    } catch (e: Exception) { message = "转换未启动：§{e.message}" }
+                                    } catch (e: Exception) { message = "转换未启动：${e.message}" }
                                     busy = false
                                 }
                             }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
@@ -221,20 +234,20 @@ private fun RvcStudioApp(context: Context) {
                                 Text("尚无音色模型。请同时选择同一模型的 .pth 和 .index 文件；没有索引文件的模型也可以导入。")
                             }
                             groupedModels.forEach { (weight, index, stem) ->
-                                val detail = "权重 §{weight.length() / 1024} KB · " +
-                                    (if (index != null) "索引已关联 · §{index.length() / 1024} KB" else "未提供索引（可选）")
+                                val detail = "权重 ${weight.length() / 1024} KB · " +
+                                    (if (index != null) "索引已关联 · ${index.length() / 1024} KB" else "未提供索引（可选）")
                                 ListRow(stem, detail) {
                                     weight.delete()
                                     index?.delete()
                                     refreshFiles()
                                     if (selectedModel == weight.name) selectedModel = ""
-                                    message = "已删除音色模型 §{stem}"
+                                    message = "已删除音色模型 ${stem}"
                                 }
                             }
                             val orphanIndexes = modelFiles.filter { it.extension.equals("index", true) &&
                                 modelFiles.none { f -> f.extension.equals("pth", true) && f.nameWithoutExtension.equals(it.nameWithoutExtension, true) } }
                             orphanIndexes.forEach { f ->
-                                ListRow("未匹配索引：§{f.name}", "请导入对应的 .pth 权重文件") {
+                                ListRow("未匹配索引：${f.name}", "请导入对应的 .pth 权重文件") {
                                     f.delete(); refreshFiles(); message = "已删除未匹配索引"
                                 }
                             }
@@ -246,8 +259,8 @@ private fun RvcStudioApp(context: Context) {
                             Button(onClick = {
                                 scope.launch {
                                     if (songPath.isBlank()) { message = "请先选择音频"; return@launch }
-                                    try { message = postJson(engineUrl.trimEnd('/') + "/separate", JSONObject().put("input", songPath).toString()) }
-                                    catch (e: Exception) { message = "分离服务不可用：§{e.message}" }
+                                    try { message = submitTask(engineUrl, "/separate", JSONObject().put("input", songName).toString()) }
+                                    catch (e: Exception) { message = "分离服务不可用：${e.message}" }
                                 }
                             }, modifier = Modifier.fillMaxWidth()) { Text("开始分离") }
                             InfoCard("后端要求", "UVR / Demucs", "分离模型需由后台安装并提供 API。")
@@ -256,13 +269,13 @@ private fun RvcStudioApp(context: Context) {
                             SectionTitle("训练自己的声音模型")
                             InfoCard("训练流程", "数据集 → 预处理 → 特征提取 → 训练 → 索引", "需要 RVC 训练环境及足够存储空间。训练 API 尚未接入。")
                             Button(onClick = { audioMultiPicker.launch(arrayOf("audio/*")) }, modifier = Modifier.fillMaxWidth()) { Text("导入训练音频") }
-                            Text("已选择 §{queue.size} 个待处理文件")
+                            Text("已选择 ${queue.size} 个待处理文件")
                         }
                         Page.BATCH -> {
                             SectionTitle("批量转换队列")
                             Button(onClick = { audioMultiPicker.launch(arrayOf("audio/*")) }, modifier = Modifier.fillMaxWidth()) { Text("添加多首歌曲") }
-                            Text("队列：§{queue.size} 个文件")
-                            queue.forEachIndexed { i, item -> ListRow("§{i + 1}. §{File(item).name}", item) { queue = queue.filterIndexed { ix, _ -> ix != i } } }
+                            Text("队列：${queue.size} 个文件")
+                            queue.forEachIndexed { i, item -> ListRow("${i + 1}. ${File(item).name}", item) { queue = queue.filterIndexed { ix, _ -> ix != i } } }
                             Button(onClick = { message = "批量任务接口尚未接入后台" }, modifier = Modifier.fillMaxWidth()) { Text("提交批量任务") }
                         }
                         Page.TOOLS -> {
@@ -273,7 +286,7 @@ private fun RvcStudioApp(context: Context) {
                             SectionTitle("本地作品")
                             Button(onClick = { refreshFiles() }, modifier = Modifier.fillMaxWidth()) { Text("刷新作品列表") }
                             if (outputFiles.isEmpty()) Text("暂无导出作品。后台完成转换后，需将成品写入作品目录。")
-                            outputFiles.forEach { f -> ListRow(f.name, "§{f.length() / 1024} KB") { message = f.absolutePath } }
+                            outputFiles.forEach { f -> ListRow(f.name, "${f.length() / 1024} KB") { message = f.absolutePath } }
                         }
                         Page.DOWNLOADS -> {
                             SectionTitle("模型下载中心")
@@ -290,9 +303,9 @@ private fun RvcStudioApp(context: Context) {
                         }
                         Page.DIAGNOSTICS -> {
                             SectionTitle("运行诊断")
-                            InfoCard("设备", android.os.Build.MODEL, "Android §{android.os.Build.VERSION.RELEASE} · §{android.os.Build.SUPPORTED_ABIS.joinToString()}")
+                            InfoCard("设备", android.os.Build.MODEL, "Android ${android.os.Build.VERSION.RELEASE} · ${android.os.Build.SUPPORTED_ABIS.joinToString()}")
                             InfoCard("引擎", engineStatus, engineDetails)
-                            InfoCard("存储", "§{context.filesDir.usableSpace / (1024 * 1024)} MB 可用", context.filesDir.absolutePath)
+                            InfoCard("存储", "${context.filesDir.usableSpace / (1024 * 1024)} MB 可用", context.filesDir.absolutePath)
                             InfoCard("当前状态", message, "可提供后台日志和错误信息进行诊断。")
                         }
                         Page.SETTINGS -> {
