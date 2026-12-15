@@ -78,7 +78,7 @@ def main():
     try:
         run_step("FAISS index training",py_argv+[str(project/"train"/"train_index.py"),
             name,"v1",str(project/"assets"/"indices"),"1","single"],project,env)
-        indexes=sorted(exp_abs.glob("added*.index"),key=lambda x:x.stat().st_mtime,reverse=True)
+        indexes=sorted(list(exp_abs.glob("added*.index"))+list((project/"assets"/"indices").glob("added*.index")),key=lambda x:x.stat().st_mtime,reverse=True)
         if indexes: shutil.copy2(indexes[0],output/(name+".index"))
         else: index_log="No added index was generated; the .pth model is still usable without retrieval."
     except Exception as exc:
